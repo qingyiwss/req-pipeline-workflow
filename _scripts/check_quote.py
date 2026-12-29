@@ -93,7 +93,8 @@ def group_calc(rows: list[dict], tol: float) -> dict:
     errors: list[str] = []
     base_total = 0.0
     rate_items: list[dict] = []
-    subtotal = tax = total = None
+    subtotal = tax = None
+    total_rows: list[tuple[str, float, int]] = []
     tax_rate = None
 
     for row in rows:
@@ -114,7 +115,7 @@ def group_calc(rows: list[dict], tol: float) -> dict:
             if pct:
                 tax_rate = float(pct.group(1)) / 100.0
         elif kind in ("total", "rounded_total"):
-            total = amount
+            total_rows.append((name, amount, lineno))
         elif pct:
             rate_items.append({"name": name, "rate": float(pct.group(1)) / 100.0,
                                "amount": amount, "line": lineno})
@@ -138,13 +139,20 @@ def group_calc(rows: list[dict], tol: float) -> dict:
             errors.append("税额缺少可识别的税率输入值")
         elif abs(subtotal * tax_rate - tax) > tol:
             errors.append(f"税额应为 {subtotal * tax_rate:,.2f}（{tax_rate*100:g}%），实为 {tax:,.2f}")
-    if total is not None and subtotal is not None and tax is not None:
-        expected = subtotal + tax
-        if abs(expected - total) > tol:
-            # 取整行允许与算值有折让，但折让须写明（项目名含「取整」即视为已声明）
-            if "取整" not in next((r["项目"] for r in rows if r["金额"] == total), ""):
-                errors.append(f"含税合计应为 {expected:,.2f}，实为 {total:,.2f}")
+    for t_name, t_amt, t_line in total_rows:
+        if subtotal is not None and tax is not None:
+            expected = subtotal + tax
+        elif subtotal is not None:
+            expected = subtotal
+        elif tax is not None:
+            expected = base_total + sum(i["amount"] for i in rate_items) + tax
+        else:
+            expected = base_total + sum(i["amount"] for i in rate_items)
+        # 取整行允许与算值有折让，但折让须写明（项目名含「取整」即视为已声明）
+        if abs(expected - t_amt) > tol and "取整" not in t_name:
+            errors.append(f"第 {t_line} 行「{t_name}」应为 {expected:,.2f}，实为 {t_amt:,.2f}")
 
+    total = total_rows[-1][1] if total_rows else None
     return {
         "形态": "表格", "基数合计": round(base_total, 2), "费率项数": len(rate_items),
         "小计": subtotal, "税额": tax, "合计": total,
@@ -198,7 +206,7 @@ def check_narrative(text: str, tol_wan: float = 0.15) -> list[dict]:
                 f"复算 {base:g}×(1+{mgmt*100:g}%+{buf*100:g}%)×(1+{tax_rate*100:g}%) "
                 f"= {expected:.4f} 万，实为 {total:g} 万"
             )
-        line = text[:m.start()].count("\n") + 1
+        line = text[:line_match.start()].count("\n") + 1
         results.append({
             "形态": "正文算式", "基数万元": base, "管理费率": mgmt, "缓冲费率": buf,
             "税率": tax_rate, "复算含税": round(expected, 4), "文档含税": total,
@@ -209,9 +217,12 @@ def check_narrative(text: str, tol_wan: float = 0.15) -> list[dict]:
 
 def check_file(path: Path, tol: float) -> dict:
     text = path.read_text(encoding="utf-8", errors="replace")
-    groups = [group_calc(t["行数据"], tol) for t in extract_tables(text)]
-    for g, t in zip(groups, extract_tables(text)):
+    tables = extract_tables(text)
+    groups = []
+    for t in tables:
+        g = group_calc(t["行数据"], tol)
         g["章节"] = t["章节"]
+        groups.append(g)
     narrative = check_narrative(text)
     groups.extend(narrative)
     all_errors = [e for g in groups for e in g["错误"]]

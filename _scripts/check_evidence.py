@@ -25,6 +25,7 @@ COORD_PATTERN = re.compile(
     r"^(?:V\d+-(?:T|F)\d+|D\d+-§\d+|M-\d+|AI-INF-\d+)(?:\s*[,，;；]\s*(?:V\d+-(?:T|F)\d+|D\d+-§\d+|M-\d+|AI-INF-\d+))*$"
 )
 COORD_TOKEN = re.compile(r"V\d+-(?:T|F)\d+|D\d+-§\d+|M-\d+|AI-INF-\d+")
+SOURCE_ID_RE = re.compile(r"^(?:[VD]\d+|M-\d+)")
 
 FIELD_ALIASES = {
     "编号": ("编号", "id", "req_id"),
@@ -115,13 +116,15 @@ def analyze(items: list[dict], coverage_min: float, dual_min: float) -> dict:
         tokens = COORD_TOKEN.findall(coord) if valid_coord else []
         if tokens:
             covered += 1
-            # 双源：去掉 AI 推断坐标后，仍有 >=2 个不同材料坐标前缀
+            # 双源：去掉 AI 推断坐标后，须来自 >=2 个不同材料来源（如 V1 与 V2、V2 与 D3、D3 与 M-01）
             material = [t for t in tokens if not t.startswith("AI-INF")]
-            families = {re.match(r"^[A-Z]+(?:-\d+)?", t).group(0) for t in material}
-            if len(set(material)) >= 2 or len(families) >= 2:
+            sources = {
+                m.group(0) for t in material if (m := SOURCE_ID_RE.match(t))
+            }
+            if len(sources) >= 2:
                 dual += 1
             else:
-                single_source.append(f"{item['id']} ({item['file']}) 仅单一坐标: {coord}")
+                single_source.append(f"{item['id']} ({item['file']}) 仅单一来源: {coord}")
 
         if mark is None:
             bad_mark.append(f"{item['id']} ({item['file']}) 来源标记非法或缺失: {item['mark'] or '(空)'}")
